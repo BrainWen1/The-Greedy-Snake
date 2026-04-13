@@ -57,7 +57,7 @@
       border: 2px solid #1e3a2f;
       border-radius: 8px;
       box-shadow: 0 0 40px #4ade8022, inset 0 0 60px #00000033;
-      overflow: hidden;
+      overflow: visible;
     }
 
     canvas {
@@ -114,6 +114,52 @@
       font-size: 0.8rem;
       color: #555;
     }
+
+    /* 速度指示器 */
+    #speed-indicator {
+      position: absolute;
+      left: -60px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      z-index: 10;
+    }
+
+    .speed-bar {
+      width: 8px;
+      height: 200px;
+      background: #1e3a2f;
+      border-radius: 4px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .speed-fill {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: linear-gradient(to top, #4ade80, #facc15, #f87171);
+      border-radius: 4px;
+      transition: height 0.2s;
+    }
+
+    .speed-label {
+      font-size: 0.7rem;
+      color: #888;
+      writing-mode: vertical-rl;
+      text-orientation: mixed;
+      letter-spacing: 0.2em;
+    }
+
+    .speed-value {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: #4ade80;
+    }
   </style>
 </head>
 <body>
@@ -132,6 +178,13 @@
 </div>
 
 <div id="canvas-wrapper">
+  <div id="speed-indicator">
+    <div class="speed-label">速度</div>
+    <div class="speed-bar">
+      <div class="speed-fill" id="speed-fill"></div>
+    </div>
+    <div class="speed-value" id="speed-value">5 格/秒</div>
+  </div>
   <canvas id="canvas"></canvas>
 
   <div id="overlay">
@@ -180,6 +233,8 @@ const overlayScore = document.getElementById('overlay-score');
 const overlayBtn   = document.getElementById('overlay-btn');
 const scoreDisplay = document.getElementById('score-display');
 const bestDisplay  = document.getElementById('best-display');
+const speedFill    = document.getElementById('speed-fill');
+const speedValue   = document.getElementById('speed-value');
 
 // ─── 游戏状态 ─────────────────────────────────────────────────────────────────
 let snake, prevSnake, dir, nextDir, food, score, bestScore, gameLoop, paused, running;
@@ -207,15 +262,31 @@ function initGame() {
   score   = 0;
   paused  = false;
   running = true;
+  boosting = false;
   lastTickTime = performance.now();
   scoreDisplay.textContent = 0;
   spawnFood();
+  updateSpeedDisplay();
 }
 
 // 根据当前 tickInterval 和 boosting 状态设置定时器
 function applySpeed() {
   clearInterval(gameLoop);
   gameLoop = setInterval(tick, boosting ? tickInterval / ACCELERATE_RATE : tickInterval);
+  updateSpeedDisplay();
+}
+
+// 更新速度显示
+function updateSpeedDisplay() {
+  const currentInterval = boosting ? tickInterval / ACCELERATE_RATE : tickInterval;
+  const speed = Math.round(1000 / currentInterval);  // 格/秒
+  speedValue.textContent = speed + ' 格/秒';
+
+  // 计算速度条高度 (5-15格/秒映射到10%-100%)
+  const minSpeed = Math.round(1000 / BASE_SPEED);      // 约5
+  const maxSpeed = Math.round(1000 / MIN_SPEED * ACCELERATE_RATE);  // 约25
+  const percentage = Math.min(100, Math.max(10, (speed - minSpeed) / (maxSpeed - minSpeed) * 90 + 10));
+  speedFill.style.height = percentage + '%';
 }
 
 function spawnFood() {
@@ -465,7 +536,9 @@ document.addEventListener('keydown', (e) => {
 
   if (e.key === 'Enter') {
     e.preventDefault();
-    if (running && !paused && !boosting) {
+    // 忽略自动重复的键盘事件，且只在未加速时触发
+    if (e.repeat || boosting) return;
+    if (running && !paused) {
       boosting = true;
       applySpeed();
     }
