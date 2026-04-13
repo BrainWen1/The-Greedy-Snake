@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>贪吃蛇</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #0f0f1a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      color: #e0e0e0;
+    }
+
+    h1 {
+      font-size: 2rem;
+      letter-spacing: 0.2em;
+      color: #4ade80;
+      text-shadow: 0 0 20px #4ade8088;
+      margin-bottom: 16px;
+    }
+
+    .scoreboard {
+      display: flex;
+      gap: 40px;
+      margin-bottom: 16px;
+    }
+
+    .score-item {
+      text-align: center;
+    }
+
+    .score-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: #888;
+    }
+
+    .score-value {
+      font-size: 1.6rem;
+      font-weight: 700;
+      color: #4ade80;
+    }
+
+    #best .score-value {
+      color: #facc15;
+    }
+
+    #canvas-wrapper {
+      position: relative;
+      border: 2px solid #1e3a2f;
+      border-radius: 8px;
+      box-shadow: 0 0 40px #4ade8022, inset 0 0 60px #00000033;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+    }
+
+    /* 覆盖层（开始 / 结束界面） */
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: #0f0f1acc;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      backdrop-filter: blur(4px);
+    }
+
+    #overlay.hidden { display: none; }
+
+    #overlay-title {
+      font-size: 2rem;
+      font-weight: 700;
+    }
+
+    #overlay-score {
+      font-size: 1.1rem;
+      color: #aaa;
+    }
+
+    #overlay-btn {
+      margin-top: 8px;
+      padding: 12px 36px;
+      font-size: 1rem;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      background: #4ade80;
+      color: #0f0f1a;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: transform 0.1s, box-shadow 0.1s;
+      box-shadow: 0 0 20px #4ade8066;
+    }
+
+    #overlay-btn:hover {
+      transform: scale(1.05);
+      box-shadow: 0 0 30px #4ade80aa;
+    }
+
+    .hint {
+      margin-top: 16px;
+      font-size: 0.8rem;
+      color: #555;
+    }
+  </style>
+</head>
+<body>
+
+<h1>SNAKE</h1>
+
+<div class="scoreboard">
+  <div class="score-item">
+    <div class="score-label">得分</div>
+    <div class="score-value" id="score-display">0</div>
+  </div>
+  <div class="score-item" id="best">
+    <div class="score-label">最高分</div>
+    <div class="score-value" id="best-display">0</div>
+  </div>
+</div>
+
+<div id="canvas-wrapper">
+  <canvas id="canvas"></canvas>
+
+  <div id="overlay">
+    <div id="overlay-title" style="color:#4ade80">贪吃蛇</div>
+    <div id="overlay-score"></div>
+    <button id="overlay-btn">开始游戏</button>
+  </div>
+</div>
+
+<div class="hint">↑ ↓ ← → 或 WASD 控制方向 &nbsp;|&nbsp; 空格键 暂停 &nbsp;|&nbsp; 按住 Enter 加速</div>
+
+<script>
+// ─── 配置 ───────────────────────────────────────────────────────────────────
+const COLS = 35;
+const ROWS = 35;
+const CELL = 17;          // 每格像素
+const CANVAS_W = COLS * CELL;
+const CANVAS_H = ROWS * CELL;
+
+// 蛇速（ms/帧），随分数加快
+const BASE_SPEED       = 220;
+const MIN_SPEED        = 60;
+const ACCELERATE_RATE  = 1.5; // 按住 Enter 时的速度倍率
+
+// 颜色
+const COLOR = {
+  bg:        '#111827',
+  grid:      '#ffffff08',
+  snakeHead: '#4ade80',
+  snakeBody: '#22c55e',
+  snakeDark: '#166534',
+  food:      '#f87171',
+  foodGlow:  '#f8717188',
+  foodShine: '#fca5a5',
+};
+
+// ─── 初始化 Canvas ───────────────────────────────────────────────────────────
+const canvas  = document.getElementById('canvas');
+const ctx     = canvas.getContext('2d');
+canvas.width  = CANVAS_W;
+canvas.height = CANVAS_H;
+
+const overlay      = document.getElementById('overlay');
+const overlayTitle = document.getElementById('overlay-title');
+const overlayScore = document.getElementById('overlay-score');
+const overlayBtn   = document.getElementById('overlay-btn');
+const scoreDisplay = document.getElementById('score-display');
+const bestDisplay  = document.getElementById('best-display');
+
+// ─── 游戏状态 ─────────────────────────────────────────────────────────────────
+let snake, prevSnake, dir, nextDir, food, score, bestScore, gameLoop, paused, running;
+let foodAnim  = 0;
+let lastTickTime  = 0;
+let tickInterval  = BASE_SPEED;
+let animFrameId   = null;
+let boosting      = false;
+
+bestScore = parseInt(localStorage.getItem('snake_best') || '0');
+bestDisplay.textContent = bestScore;
+
+// ─── 初始化游戏 ───────────────────────────────────────────────────────────────
+function initGame() {
+  const startX = Math.floor(COLS / 2);
+  const startY = Math.floor(ROWS / 2);
+  snake   = [
+    { x: startX,     y: startY },
+    { x: startX - 1, y: startY },
+    { x: startX - 2, y: startY },
+  ];
+  prevSnake = snake.map(s => ({ ...s }));
+  dir     = { x: 1, y: 0 };
+  nextDir = { x: 1, y: 0 };
+  score   = 0;
+  paused  = false;
+  running = true;
+  lastTickTime = performance.now();
+  scoreDisplay.textContent = 0;
+  spawnFood();
+}
+
+// 根据当前 tickInterval 和 boosting 状态设置定时器
+function applySpeed() {
+  clearInterval(gameLoop);
+  gameLoop = setInterval(tick, boosting ? tickInterval / ACCELERATE_RATE : tickInterval);
+}
+
+function spawnFood() {
+  let pos;
+  do {
+    pos = {
+      x: Math.floor(Math.random() * COLS),
+      y: Math.floor(Math.random() * ROWS),
+    };
+  } while (snake.some(s => s.x === pos.x && s.y === pos.y));
+  food = pos;
+}
+
+// ─── 游戏主循环 ───────────────────────────────────────────────────────────────
+function tick() {
+  if (paused || !running) return;
+
+  prevSnake = snake.map(s => ({ ...s }));
+  lastTickTime = performance.now();
+
+  dir = { ...nextDir };
+
+  const head = {
+    x: (snake[0].x + dir.x + COLS) % COLS,
+    y: (snake[0].y + dir.y + ROWS) % ROWS,
+  };
+
+  // 碰到自身 → 死亡
+  if (snake.some(s => s.x === head.x && s.y === head.y)) {
+    gameOver();
+    return;
+  }
+
+  snake.unshift(head);
+
+  if (head.x === food.x && head.y === food.y) {
+    score++;
+    scoreDisplay.textContent = score;
+    if (score > bestScore) {
+      bestScore = score;
+      bestDisplay.textContent = bestScore;
+      localStorage.setItem('snake_best', bestScore);
+    }
+    spawnFood();
+    // 随分数加快基准速度，再应用当前 boost 状态
+    tickInterval = Math.max(MIN_SPEED, BASE_SPEED - score * 3);
+    applySpeed();
+  } else {
+    snake.pop();
+  }
+}
+
+// ─── 插值工具 ─────────────────────────────────────────────────────────────────
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+// 计算第 i 段在 progress(0~1) 时的像素中心坐标（处理穿墙）
+function interpSeg(i, progress) {
+  const curr = snake[i];
+  const prev = prevSnake[i] || curr;
+
+  let px = prev.x, py = prev.y;
+  let cx = curr.x, cy = curr.y;
+
+  // 穿墙修正：如果格子差超过半个地图，说明发生了环绕
+  if (Math.abs(cx - px) > COLS / 2) { cx < px ? (cx += COLS) : (px += COLS); }
+  if (Math.abs(cy - py) > ROWS / 2) { cy < py ? (cy += ROWS) : (py += ROWS); }
+
+  return {
+    x: lerp(px, cx, progress),
+    y: lerp(py, cy, progress),
+  };
+}
+
+// ─── 渲染循环（requestAnimationFrame，60fps）────────────────────────────────
+function renderLoop(now) {
+  const elapsed        = now - lastTickTime;
+  const activeInterval = boosting ? tickInterval / ACCELERATE_RATE : tickInterval;
+  const progress       = running && !paused ? Math.min(elapsed / activeInterval, 1) : 0;
+  draw(progress);
+  animFrameId = requestAnimationFrame(renderLoop);
+}
+
+// ─── 绘制 ─────────────────────────────────────────────────────────────────────
+function draw(progress) {
+  // 背景
+  ctx.fillStyle = COLOR.bg;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+  // 网格
+  ctx.strokeStyle = COLOR.grid;
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= COLS; x++) {
+    ctx.beginPath();
+    ctx.moveTo(x * CELL, 0);
+    ctx.lineTo(x * CELL, CANVAS_H);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= ROWS; y++) {
+    ctx.beginPath();
+    ctx.moveTo(0, y * CELL);
+    ctx.lineTo(CANVAS_W, y * CELL);
+    ctx.stroke();
+  }
+
+  // 食物（带光晕动画）
+  foodAnim = (foodAnim + 0.05) % (Math.PI * 2);
+  const pulse = 0.5 + 0.5 * Math.sin(foodAnim);
+  const fx = food.x * CELL + CELL / 2;
+  const fy = food.y * CELL + CELL / 2;
+  const r  = CELL / 2 - 2;
+
+  // 光晕
+  const grd = ctx.createRadialGradient(fx, fy, 0, fx, fy, r * 2.5);
+  grd.addColorStop(0, `rgba(248,113,113,${0.3 * pulse})`);
+  grd.addColorStop(1, 'transparent');
+  ctx.fillStyle = grd;
+  ctx.beginPath();
+  ctx.arc(fx, fy, r * 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 食物主体（圆角方块）
+  roundRect(ctx, food.x * CELL + 3, food.y * CELL + 3, CELL - 6, CELL - 6, 5);
+  ctx.fillStyle = COLOR.food;
+  ctx.fill();
+
+  // 高光
+  ctx.fillStyle = COLOR.foodShine;
+  ctx.beginPath();
+  ctx.ellipse(food.x * CELL + CELL * 0.35, food.y * CELL + CELL * 0.35, 3, 2, -0.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 蛇身（从尾到头，头最亮，每段使用插值坐标）
+  for (let i = snake.length - 1; i >= 0; i--) {
+    const pos = interpSeg(i, progress);
+    const px  = pos.x * CELL;
+    const py  = pos.y * CELL;
+    const brightness = 1 - i / snake.length;
+
+    if (i === 0) {
+      const headGrd = ctx.createRadialGradient(
+        px + CELL / 2, py + CELL / 2, 0,
+        px + CELL / 2, py + CELL / 2, CELL
+      );
+      headGrd.addColorStop(0, COLOR.snakeHead);
+      headGrd.addColorStop(1, COLOR.snakeBody);
+      ctx.fillStyle = headGrd;
+    } else {
+      const alpha = 0.4 + 0.6 * brightness;
+      ctx.fillStyle = `rgba(34,197,94,${alpha})`;
+    }
+
+    const gap = i === 0 ? 1 : 2;
+    roundRect(ctx, px + gap, py + gap, CELL - gap * 2, CELL - gap * 2, 5);
+    ctx.fill();
+
+    if (i === 0) drawEyes(px, py);
+  }
+}
+
+function drawEyes(px, py) {
+  // 根据方向决定眼睛位置
+  const cx = px + CELL / 2;
+  const cy = py + CELL / 2;
+  const d  = dir;
+
+  // 垂直于移动方向的偏移
+  const perp = { x: -d.y, y: d.x };
+  const forward = 4;
+  const side    = 4;
+  const eyeR    = 2.5;
+
+  for (const sign of [-1, 1]) {
+    const ex = cx + d.x * forward + perp.x * side * sign;
+    const ey = cy + d.y * forward + perp.y * side * sign;
+    ctx.fillStyle = '#0f0f1a';
+    ctx.beginPath();
+    ctx.arc(ex, ey, eyeR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(ex - 0.5, ey - 0.5, 1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x + w, y, x + w, y + r, r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x, y + h, x, y + h - r, r);
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+}
+
+// ─── 游戏结束 ─────────────────────────────────────────────────────────────────
+function gameOver() {
+  running = false;
+  clearInterval(gameLoop);
+  cancelAnimationFrame(animFrameId);
+
+  overlayTitle.textContent = '游戏结束';
+  overlayTitle.style.color = '#f87171';
+  overlayScore.textContent = `得分：${score}${score >= bestScore && score > 0 ? '  🏆 新纪录！' : ''}`;
+  overlayBtn.textContent   = '再来一局';
+  overlay.classList.remove('hidden');
+}
+
+// ─── 开始游戏 ─────────────────────────────────────────────────────────────────
+function startGame() {
+  overlay.classList.add('hidden');
+  clearInterval(gameLoop);
+  cancelAnimationFrame(animFrameId);
+  boosting     = false;
+  tickInterval = BASE_SPEED;
+  initGame();
+  applySpeed();
+  animFrameId = requestAnimationFrame(renderLoop);
+}
+
+// ─── 输入控制 ─────────────────────────────────────────────────────────────────
+const KEY_MAP = {
+  ArrowUp:    { x: 0, y: -1 },
+  ArrowDown:  { x: 0, y:  1 },
+  ArrowLeft:  { x: -1, y: 0 },
+  ArrowRight: { x:  1, y: 0 },
+  w: { x: 0, y: -1 },
+  s: { x: 0, y:  1 },
+  a: { x: -1, y: 0 },
+  d: { x:  1, y: 0 },
+  W: { x: 0, y: -1 },
+  S: { x: 0, y:  1 },
+  A: { x: -1, y: 0 },
+  D: { x:  1, y: 0 },
+};
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === ' ') {
+    e.preventDefault();
+    if (running) paused = !paused;
+    return;
+  }
+
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (running && !paused && !boosting) {
+      boosting = true;
+      applySpeed();
+    }
+    return;
+  }
+
+  const newDir = KEY_MAP[e.key];
+  if (!newDir) return;
+  e.preventDefault();
+
+  // 不能反向
+  if (newDir.x === -dir.x && newDir.y === -dir.y) return;
+  nextDir = newDir;
+});
+
+document.addEventListener('keyup', (e) => {
+  if (e.key === 'Enter' && boosting) {
+    boosting = false;
+    if (running && !paused) applySpeed();
+  }
+});
+
+overlayBtn.addEventListener('click', startGame);
+
+// ─── 首次绘制（显示背景，等待用户点击开始）────────────────────────────────────
+(function drawStatic() {
+  ctx.fillStyle = COLOR.bg;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.strokeStyle = COLOR.grid;
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= COLS; x++) {
+    ctx.beginPath(); ctx.moveTo(x * CELL, 0); ctx.lineTo(x * CELL, CANVAS_H); ctx.stroke();
+  }
+  for (let y = 0; y <= ROWS; y++) {
+    ctx.beginPath(); ctx.moveTo(0, y * CELL); ctx.lineTo(CANVAS_W, y * CELL); ctx.stroke();
+  }
+})();
+</script>
+</body>
+</html>
